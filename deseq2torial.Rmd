@@ -1,0 +1,143 @@
+---
+title: "Varon_Deseq"
+output: html_document
+date: "2026-04-29"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+#install.packages('ggrepel')
+# install DESeq2
+#if (!require("BiocManager", quietly = TRUE))
+ #   install.packages("BiocManager")
+
+#BiocManager::install("DESeq2")
+
+# install tidyverse (ggplot2 is in tidyverse)
+#install.packages("tidyverse")
+```
+```{r}
+# package setup
+library( "DESeq2" )
+library(tidyverse)
+library(ggplot2)
+library(readr)
+library(ggrepel)
+```
+```{r}
+
+RNACounts <- read.csv("rna_counts_data.csv",row.names = 1)
+RNAMap<-read.csv('rna_map.csv')
+head(RNAMap)
+RNACounts <- RNACounts[, -which(names(RNACounts) == "Length")]
+
+```
+
+```{r}
+RNACountMetadata<-data.frame(SampleName=RNAMap$Sample.Name,condition=RNAMap$Condition)
+head(RNACountMetadata)
+```
+
+
+```{r}
+
+#view(colnames(RNACounts))
+#all(colnames(RNACounts) %in% RNAMap$Sample.Name)
+
+#all(colnames(RNACounts) %in% rownames(RNACountMetadata))
+#all(colnames(RNACounts) == rownames(RNACountMetadata))
+```
+```{r}
+dds <- DESeqDataSetFromMatrix(countData = RNACounts,
+                              colData = RNACountMetadata,
+                              design = ~ condition)
+dds
+```
+```{r}
+keep <- rowSums(counts(dds)) >= 10
+dds <- dds[keep,]
+dds
+```
+```{r}
+dds$condition <- relevel(dds$condition, ref = 'WT')
+dds <- estimateSizeFactors(dds)
+normalized_counts <- counts(dds, normalized = TRUE)
+```
+```{r}
+dds <- DESeq(dds)
+res <- results(dds)
+res05 <- results(dds, alpha=0.05)
+summary(res05)
+sum(res$padj < 0.05, na.rm=TRUE)
+#write.csv(as.data.frame(res), file="deseq_results_rna_counts_data.csv")
+```
+```{r}
+data <- data.frame(res)
+head(data)
+```
+```{r}
+rld <- rlog(dds)
+plotPCA(rld)
+```
+```{r}
+data <- data %>%
+  mutate(
+  Expression = case_when(log2FoldChange >= log(1) & padj <= 0.05 ~ "Up-regulated",
+  log2FoldChange <= -log(1) & padj <= 0.05 ~ "Down-regulated",
+  TRUE ~ "Unchanged")
+  )
+head(data)
+```
+```{r}
+top <- 10
+# we are getting the top 10 up and down regulated genes by filtering the column Up-regulated and Down-regulated and sorting by the adjusted p-value. 
+top_genes <- bind_rows(
+  data %>%
+  filter(Expression == 'Up-regulated') %>%
+  arrange(padj, desc(abs(log2FoldChange))) %>%
+  head(top),
+  data %>%
+  filter(Expression == 'Down-regulated') %>%
+  arrange(padj, desc(abs(log2FoldChange))) %>%
+  head(top)
+  )
+# create a datframe just holding the top 10 genes
+Top_Hits = head(arrange(data,pvalue),10)
+Top_Hits
+```
+```{r}
+p2 <- ggplot(data, aes(log2FoldChange, -log(pvalue,10))) + # -log10 conversion
+geom_point(aes(color = Expression), size = 2/5) +
+#geom_hline(yintercept= -log10(0.05), linetype="dashed", linewidth = .4) +
+xlab(expression("log"[2]*"FC")) +
+ylab(expression("-log"[10]*"P-Value")) +
+scale_color_manual(values = c("firebrick3", "black", "firebrick3")) +
+xlim(-4.5, 4.5) +
+theme(legend.position = "none")
+p2
+```
+
+```{r}
+p4 <- ggplot(data, aes(log2FoldChange, -log(pvalue,10))) + # -log10 conversion
+geom_point(aes(color = Expression), size = 2/5) +
+#geom_hline(yintercept=-log10(0.05), linetype="dashed", linewidth = .4) +
+xlab(expression("log"[2]*"FC")) +
+ylab(expression("-log"[10]*"P-Value")) +
+scale_color_manual(values = c("dodgerblue3", "black", "firebrick3")) +
+xlim(-4.5, 4.5)
+p4
+```
+```{r}
+data$label <- ifelse(rownames(data) %in% rownames(Top_Hits), rownames(data), NA)
+p5 <- ggplot(data, aes(log2FoldChange, -log(pvalue,10))) + # -log10 conversion
+geom_point(aes(color = Expression), size = 2/5) +
+# geom_hline(yintercept=-log10(0.05), linetype="dashed", linewidth = .4) +
+xlab(expression("log"[2]*"FC")) +
+ylab(expression("-log"[10]*"P-Value")) +
+scale_color_manual(values = c("dodgerblue3", "black", "firebrick3")) +
+xlim(-4.5, 4.5) +
+geom_text_repel(aes(label = label), size = 2.5,max.overlaps = Inf)
+p5
+```
+
+

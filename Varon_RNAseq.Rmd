@@ -1,0 +1,224 @@
+---
+title: "R Notebook"
+output: html_notebook
+---
+
+This is an [R Markdown](http://rmarkdown.rstudio.com) Notebook. When you execute code within the notebook, the results appear beneath the code. 
+
+Try executing this chunk by clicking the *Run* button within the chunk or by placing your cursor inside it and pressing *Cmd+Shift+Enter*. 
+```{r} 
+#install packages
+#install.packages("BiocManager")
+library(BiocManager)
+#install("limma")
+#install.packages("R.utils")
+#install('gplots')
+#install("RNAseq123")
+library(RNAseq123)
+```
+
+```{r}
+library(limma) #package for creating linear models using microarray and RNA sequence data
+library(Glimma) #creates visualizations from limma and edgeR for RNA seq data
+library(edgeR) #used for analysing seq count data using multiple statistical methodologies
+library(Mus.musculus) #used to access data from related annotation packages
+library(R.utils)
+```
+```{r}
+url <- "https://www.ncbi.nlm.nih.gov/geo/download/?acc=GSE63310&format=file"
+utils::download.file(url, destfile="GSE63310_RAW.tar", mode="wb") 
+utils::untar("GSE63310_RAW.tar", exdir = ".")
+files <- c("GSM1545535_10_6_5_11.txt", "GSM1545536_9_6_5_11.txt", "GSM1545538_purep53.txt",
+  "GSM1545539_JMS8-2.txt", "GSM1545540_JMS8-3.txt", "GSM1545541_JMS8-4.txt",
+  "GSM1545542_JMS8-5.txt", "GSM1545544_JMS9-P7c.txt", "GSM1545545_JMS9-P8c.txt")
+for(i in paste(files, ".gz", sep=""))
+  R.utils::gunzip(i, overwrite=TRUE)
+files <- c("GSM1545535_10_6_5_11.txt", "GSM1545536_9_6_5_11.txt", 
+   "GSM1545538_purep53.txt", "GSM1545539_JMS8-2.txt", 
+   "GSM1545540_JMS8-3.txt", "GSM1545541_JMS8-4.txt", 
+   "GSM1545542_JMS8-5.txt", "GSM1545544_JMS9-P7c.txt", 
+   "GSM1545545_JMS9-P8c.txt")
+read.delim(files[1], nrow=5)
+```
+```{r}
+x <- readDGE(files, columns=c(1,3)) #creates a matrix of all the counts from the 9 text files in the previous chunk
+class(x)
+dim(x)
+
+```
+```{r}
+samplenames <- substring(colnames(x), 12, nchar(colnames(x)))
+samplenames
+```
+```{r}
+colnames(x) <- samplenames #sets the column names of the matrix to the sample names
+group <- as.factor(c("LP", "ML", "Basal", "Basal", "ML", "LP", 
+                     "Basal", "ML", "LP"))
+x$samples$group <- group
+lane <- as.factor(rep(c("L004","L006","L008"), c(3,4,2)))
+x$samples$lane <- lane
+x$samples
+```
+```{r}
+geneid <- rownames(x)
+genes <- select(Mus.musculus, keys=geneid, columns=c("SYMBOL", "TXCHROM"), 
+                keytype="ENTREZID") #annotates our entrezid matrix with symbols and chromosome data with musmusculus
+head(genes)
+```
+```{r}
+genes <- genes[!duplicated(genes$ENTREZID),]
+x$genes <- genes
+x
+```
+```{r}
+cpm <- cpm(x) 
+lcpm <- cpm(x, log=TRUE)
+# converts sample counts to counts/million and the log of counts/million
+```
+```{r}
+L <- mean(x$samples$lib.size) * 1e-6
+M <- median(x$samples$lib.size) * 1e-6
+c(L, M)
+#makes mean and median library count size in millions
+summary(lcpm)
+```
+```{r}
+table(rowSums(x$counts==0)==9) #gets number of  genes that have 0 counts across all 9 samples
+keep.exprs <- filterByExpr(x, group=group) #filters out genes with less than 10 read counts using cpm values
+x <- x[keep.exprs,, keep.lib.sizes=FALSE]
+dim(x)
+```
+```{r}
+lcpm.cutoff <- log2(10/M + 2/L) #all the code in this chunk is used to make the figures below
+library(RColorBrewer)
+nsamples <- ncol(x)
+col <- brewer.pal(nsamples, "Paired")
+par(mfrow=c(1,2))
+plot(density(lcpm[,1]), col=col[1], lwd=2, ylim=c(0,0.26), las=2, main="", xlab="")
+title(main="A. Raw data", xlab="Log-cpm")
+abline(v=lcpm.cutoff, lty=3)
+for (i in 2:nsamples){
+den <- density(lcpm[,i])
+lines(den$x, den$y, col=col[i], lwd=2)
+}
+legend("topright", samplenames, text.col=col, bty="n")
+lcpm <- cpm(x, log=TRUE)
+plot(density(lcpm[,1]), col=col[1], lwd=2, ylim=c(0,0.26), las=2, main="", xlab="")
+title(main="B. Filtered data", xlab="Log-cpm")
+abline(v=lcpm.cutoff, lty=3)
+for (i in 2:nsamples){
+den <- density(lcpm[,i])
+lines(den$x, den$y, col=col[i], lwd=2)
+}
+legend("topright", samplenames, text.col=col, bty="n")
+```
+```{r}
+x <- calcNormFactors(x, method = "TMM") #the counts of the data are normalized based on library size
+x$samples$norm.factors
+```
+```{r}
+x2 <- x #data is copied
+x2$samples$norm.factors <- 1 # all normalization factors are set to 1 for this example
+x2$counts[,1] <- ceiling(x2$counts[,1]*0.05) #counts in the first sample are reduced to 5% of their original values
+x2$counts[,2] <- x2$counts[,2]*5 #counts in the second sample are increased 5x of their original values
+```
+```{r}
+par(mfrow=c(1,2))
+lcpm <- cpm(x2, log=TRUE)
+boxplot(lcpm, las=2, col=col, main="")
+title(main="A. Example: Unnormalised data",ylab="Log-cpm") #lines 123-126 make a graph of the log counts per million of the samples
+x2 <- calcNormFactors(x2) #calculates normalizing factor for the altered data and applies it to the data
+x2$samples$norm.factors #shows the normalizing factor
+```
+```{r}
+#this chunk makes a chart showing the normalized data
+lcpm <- cpm(x2, log=TRUE)
+boxplot(lcpm, las=2, col=col, main="")
+title(main="B. Example: Normalised data",ylab="Log-cpm") #
+```
+```{r}
+#make two multi-dimensional scaling plots, one by sample groups and another by sequencing lanes to show the main sources of variation in the data
+lcpm <- cpm(x, log=TRUE)
+par(mfrow=c(1,2))
+col.group <- group
+levels(col.group) <-  brewer.pal(nlevels(col.group), "Set1")
+col.group <- as.character(col.group)
+col.lane <- lane
+levels(col.lane) <-  brewer.pal(nlevels(col.lane), "Set2")
+col.lane <- as.character(col.lane)
+plotMDS(lcpm, labels=group, col=col.group)
+title(main="A. Sample groups")
+plotMDS(lcpm, labels=lane, col=col.lane, dim=c(3,4))
+title(main="B. Sequencing lanes")
+```
+```{r}
+#makes an interactive multidimensional scaling plot (set launch=TRUE to view in web)
+glMDSPlot(lcpm, labels=paste(group, lane, sep="_"), 
+          groups=x$samples[,c(2,5)], launch=FALSE)
+```
+```{r}
+design <- model.matrix(~0+group+lane) #make a matrix to view cell populations profiled and sequencing lanes used.
+colnames(design) <- gsub("group", "", colnames(design))
+design
+```
+```{r}
+#lets make a matrix of pairwise comparisons for different cell populations
+contr.matrix <- makeContrasts(
+   BasalvsLP = Basal-LP, 
+   BasalvsML = Basal - ML, 
+   LPvsML = LP - ML, 
+   levels = colnames(design))
+contr.matrix
+```
+```{r}
+par(mfrow=c(1,2))
+v <- voom(x, design, plot=TRUE) #makes a visual check for mean variance of data - data should be heteroscedastic for linear models
+v
+vfit <- lmFit(v, design)
+vfit <- contrasts.fit(vfit, contrasts=contr.matrix)
+efit <- eBayes(vfit)
+plotSA(efit, main="Final model: Mean-variance trend") #uses a different transformation technique
+```
+```{r}
+summary(decideTests(efit)) #prints the number of genes that are significantly (p-value cutoff of 5%) up or down regulated
+```
+```{r}
+#instead of using p-values, this uses log fold change values to determine what 
+#is significantly up or down regulated. this is stricter
+tfit <- treat(vfit, lfc=1) 
+dt <- decideTests(tfit)
+summary(dt)
+```
+```{r}
+de.common <- which(dt[,1]!=0 & dt[,2]!=0) #calculates the number of genes that are up or downregulated in multiple comparisons
+length(de.common)
+head(tfit$genes$SYMBOL[de.common], n=20) #list 20 of the genes that are differentially expressed
+vennDiagram(dt[,1:2], circle.col=c("turquoise", "salmon")) #make a venn diagram of genes that are only differently expressed in basal vs lp, vs ML, and both
+write.fit(tfit, dt, file="results.txt")
+```
+```{r}
+#topTreat orders the genes based on p-value of differential expression to show the most significant regulation changes in genes
+basal.vs.lp <- topTreat(tfit, coef=1, n=Inf)
+basal.vs.ml <- topTreat(tfit, coef=2, n=Inf)
+head(basal.vs.lp)
+head(basal.vs.ml)
+```
+```{r}
+#makes a plot to summarize the log fold change of all genes
+plotMD(tfit, column=1, status=dt[,1], main=colnames(tfit)[1], 
+       xlim=c(-8,13))
+#glMDPlot(tfit, coef=1, status=dt, main=colnames(tfit)[1],
+#         side.main="ENTREZID", counts=lcpm, groups=group, launch=TRUE)
+```
+```{r}
+library(gplots) #makes a heatmap of the top 100 most differentially expressed genes
+basal.vs.lp.topgenes <- basal.vs.lp$ENTREZID[1:100]
+i <- which(v$genes$ENTREZID %in% basal.vs.lp.topgenes)
+mycol <- colorpanel(1000,"blue","white","red")
+pdf('heatmap.pdf')#i kept getting "Error in plot.new() : figure margins too large" so i set the heatmap to export as a pdf
+heatmap.2(lcpm[i,], scale="row",
+   labRow=v$genes$SYMBOL[i], labCol=group, 
+   col=mycol, trace="none", density.info="none", 
+   margin=c(8,6), lhei=c(2,10), dendrogram="column")
+dev.off()
+```
